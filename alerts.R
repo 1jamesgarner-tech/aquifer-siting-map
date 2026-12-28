@@ -9,11 +9,24 @@
 ##   RENTCAST_KEY  GMAIL_USER  GMAIL_APP_PW  EMAIL_TO (comma-sep)  NTFY_TOPIC
 ## MODE env: "preview" (default; no send, just builds listings.html + counts)
 ##           "send"    (emails + pushes NEW matches, records them as seen)
+##           "test"    (one short email to the FIRST address in EMAIL_TO only;
+##                      no RentCast calls, no files changed)
+##
+## FAILURES ARE LOUD. If any region's listing pull fails, or the email is not
+## accepted by Gmail, the script exits non-zero and the workflow goes red.
+## Listings are recorded as seen ONLY after the email was accepted, so a failed
+## week is re-sent the next time it works. (Until 2026-12-28 curl's exit code was
+## ignored: "email sent" was printed for seven weeks of rejected logins.)
 ## ============================================================================
 suppressMessages(library(sf)); sf::sf_use_s2(FALSE); options(warn=1)
 say <- function(...) cat(format(Sys.time(),"%H:%M:%S"), sprintf(...), "\n")
 `%||%` <- function(a,b) if (is.null(a)||length(a)==0||(length(a)==1&&is.na(a))) b else a
-genv <- function(k, d="") { v <- Sys.getenv(k); if (nzchar(v)) v else d }
+## Settings are pasted by hand into GitHub secrets, so strip stray whitespace and
+## the invisible byte-order mark Windows tools add. One of those in front of the
+## first address (2026-09-05 to 2026-11-04) kept every alert from arriving there.
+clean_env <- function(v) { v <- enc2utf8(v); trimws(gsub("[\uFEFF\u200B\u00A0\r\n]", "", v, perl=TRUE)) }
+genv <- function(k, d="") { v <- clean_env(Sys.getenv(k)); if (nzchar(v)) v else d }
+fail <- function(...) stop(sprintf(...), call.=FALSE)
 
 ## Paths default to your local folders, but the cloud job overrides them via env
 ## (AQ_TARGETS/AQ_SITE/AQ_SEEN/AQ_STATE) so the SAME script runs in both places.
@@ -25,11 +38,24 @@ CFG <- list(
   key       = genv("RENTCAST_KEY"),
   gmail_user= genv("GMAIL_USER"),
   gmail_pw  = gsub(" ","", genv("GMAIL_APP_PW")),
-  email_to  = strsplit(genv("EMAIL_TO","jggarner@umass.edu,linneawinter2604@gmail.com"), "\\s*,\\s*")[[1]],
-  ntfy      = genv("NTFY_TOPIC","tangoats-fwuhfwuh"),
+  email_to  = strsplit(genv("EMAIL_TO"), "\\s*,\\s*")[[1]],   # no default: this repo is public
+  ntfy      = genv("NTFY_TOPIC"),
+  api_base  = genv("AQ_API_BASE","https://api.rentcast.io/v1"),        # overridable for offline tests
+  smtp_url  = genv("AQ_SMTP_URL","smtps://smtp.gmail.com:465"),
   n_regions = 7, radius_cap = 12   # miles
 )
 MODE <- genv("MODE","preview")
+
+## ---- curl, with its options in a private file ------------------------------
+## Keys, passwords and addresses go in a config file, never on the command line:
+## R prints the whole command in its warning when curl fails, and these logs are public.
+run_curl <- function(opts) {
+  cfg <- tempfile(fileext=".cfg"); on.exit(unlink(cfg))
+  q <- function(v) paste0('"', gsub('"','\\"', gsub("\\","\\\\", v, fixed=TRUE), fixed=TRUE), '"')
+  writeLines(enc2utf8(paste(names(opts), "=", vapply(unlist(opts, use.names=FALSE), q, ""))), cfg, useBytes=TRUE)
+  res <- suppressWarnings(system2("curl", c("-sS","--connect-timeout","30","--max-time","120","-K",shQuote(cfg)), stdout=TRUE, stderr=TRUE))
+  list(status = attr(res,"status") %||% 0L, text = paste(res, collapse=" "))
+}
 
 ## ---- targets + polling regions (k-means clusters of parcel centroids) -------
 load_targets <- function() {
@@ -52,17 +78,21 @@ poll_regions <- function(targets) {
 zillow_url <- function(addr) paste0("https://www.zillow.com/homes/",
   utils::URLencode(gsub("\\s+","-", gsub(",","", addr)), reserved=TRUE), "_rb/")
 collect_rentcast <- function(regions) {
-  if (CFG$key=="") { say("no RENTCAST_KEY -> skipping live pull"); return(NULL) }
+  if (CFG$key=="") { if (MODE!="preview") fail("RENTCAST_KEY is not set"); say("no RENTCAST_KEY -> skipping live pull"); return(NULL) }
   rows <- list()
   for (i in seq_len(nrow(regions))) {
     r <- regions[i,]
-    url <- sprintf("https://api.rentcast.io/v1/listings/sale?latitude=%.5f&longitude=%.5f&radius=%d&status=Active&limit=500",
-                   r$lat, r$lon, r$radius)
+    url <- sprintf("%s/listings/sale?latitude=%.5f&longitude=%.5f&radius=%d&status=Active&limit=500",
+                   CFG$api_base, r$lat, r$lon, as.integer(r$radius))
     tmp <- tempfile(fileext=".json")
-    ok <- suppressWarnings(tryCatch(system2("curl", c("-s","-H",
-            shQuote(paste0("X-Api-Key: ",CFG$key)), shQuote(url), "-o", shQuote(tmp)), stdout=TRUE), error=function(e) NULL))
+    res <- run_curl(list(url=url, header=paste0("X-Api-Key: ",CFG$key), output=tmp, `write-out`="%{http_code}"))
     js <- tryCatch(jsonlite::fromJSON(tmp, simplifyVector=FALSE), error=function(e) NULL); unlink(tmp)
-    if (is.null(js) || (length(js)==1 && !is.null(js$status))) next     # error object
+    ## A region that fails must stop the run. Skipping it would mark every listing
+    ## there as "gone" on the map and still look like a normal week.
+    if (res$status != 0 || res$text != "200" || is.null(js) || !is.null(names(js)))
+      fail("RentCast region %d of %d failed (HTTP %s, curl exit %s). Nothing was changed. 401 = key rejected, 429 = monthly quota used.",
+           i, nrow(regions), res$text, res$status)
+    say("  region %d: %d listings%s", i, length(js), if (length(js) >= 500) "  ** AT THE 500 CAP: some listings here were not returned **" else "")
     for (L in js) rows[[length(rows)+1]] <- data.frame(
       id=L$id %||% L$formattedAddress, address=L$formattedAddress %||% "",
       price=L$price %||% NA, beds=L$bedrooms %||% NA, baths=L$bathrooms %||% NA,
@@ -135,24 +165,27 @@ card <- function(r) {
 }
 
 ## ---- channels ---------------------------------------------------------------
-send_email <- function(html, subject){
-  if (CFG$gmail_user=="" || CFG$gmail_pw=="") { say("  email: no creds -> skip"); return(invisible()) }
-  eml <- tempfile(fileext=".txt")
-  writeLines(c(sprintf("From: Aquifer Alerts <%s>", CFG$gmail_user),
-               sprintf("To: %s", paste(CFG$email_to, collapse=", ")),
-               sprintf("Subject: %s", subject),
-               "Content-Type: text/html; charset=utf-8", "", html), eml)
-  args <- c("-s","--url","smtps://smtp.gmail.com:465","--ssl-reqd",
-            "--mail-from", shQuote(CFG$gmail_user),
-            unlist(lapply(CFG$email_to, function(x) c("--mail-rcpt", shQuote(x)))),
-            "--user", shQuote(paste0(CFG$gmail_user,":",CFG$gmail_pw)),
-            "--upload-file", shQuote(eml))
-  system2("curl", args, stdout=TRUE, stderr=TRUE); unlink(eml); say("  email sent to %s", paste(CFG$email_to,collapse=", "))
+send_email <- function(html, subject, to=CFG$email_to){
+  if (CFG$gmail_user=="" || CFG$gmail_pw=="") fail("GMAIL_USER or GMAIL_APP_PW is not set")
+  bad <- !grepl("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$", to)
+  if (!length(to) || any(bad)) fail("EMAIL_TO is empty or malformed (address number %s)", paste(which(bad), collapse=", "))
+  eml <- tempfile(fileext=".txt"); on.exit(unlink(eml))
+  writeLines(enc2utf8(c(sprintf("From: Aquifer Alerts <%s>", CFG$gmail_user),
+               sprintf("To: %s", paste(to, collapse=", ")),
+               sprintf("Subject: %s", subject), "MIME-Version: 1.0",
+               "Content-Type: text/html; charset=utf-8", "", html)), eml, useBytes=TRUE)
+  res <- run_curl(c(list(url=CFG$smtp_url, `mail-from`=CFG$gmail_user, user=paste0(CFG$gmail_user,":",CFG$gmail_pw), `upload-file`=eml),
+                    setNames(as.list(to), rep("mail-rcpt", length(to)))))
+  if (res$status != 0)
+    fail("EMAIL NOT SENT (curl exit %s%s). Nothing was marked as seen, so these listings will be sent next time.", res$status,
+         if (res$status == 67) ": Gmail rejected the login, so GMAIL_APP_PW needs a new app password" else "")
+  say("  email accepted by Gmail for %d recipient(s)", length(to)); invisible(TRUE)
 }
 push_ntfy <- function(title, msg){
   if (CFG$ntfy=="") return(invisible())
-  system2("curl", c("-s","-H", shQuote(paste0("Title: ",title)), "-H","Tags: house",
-          "-d", shQuote(msg), shQuote(paste0("https://ntfy.sh/", CFG$ntfy))), stdout=TRUE)
+  res <- run_curl(list(url=paste0("https://ntfy.sh/", CFG$ntfy), header=paste0("Title: ",title), header="Tags: house",
+                       `data-raw`=msg, output=if (.Platform$OS.type=="windows") "NUL" else "/dev/null", `write-out`="%{http_code}"))
+  if (res$status != 0 || res$text != "200") say("  WARNING: phone push failed (HTTP %s, curl exit %s); the email did go out", res$text, res$status)
 }
 
 ## ---- listings.html (all current matches, browsable, lives in the map site) --
@@ -216,6 +249,11 @@ update_market_state <- function(m, targets){
 
 ## ---- run --------------------------------------------------------------------
 run <- function(){
+  if (MODE=="test") {
+    send_email("<html><body><p>Test of the aquifer listing alerts. If you can read this, Gmail delivery works.</p></body></html>",
+               "Aquifer alerts: delivery test", to=CFG$email_to[1])
+    say("DONE (mode=test: first recipient only)"); return(invisible())
+  }
   tg <- load_targets(); say("targets: %d parcels", nrow(tg))
   reg <- poll_regions(tg); say("polling %d regions (radius %s mi)", nrow(reg), paste(reg$radius,collapse="/"))
   L <- collect_rentcast(reg); say("listings pulled: %d", if(is.null(L)) 0 else nrow(L))
