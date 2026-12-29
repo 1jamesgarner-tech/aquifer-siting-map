@@ -126,6 +126,19 @@
 </div>
 
 <script>
+// GitHub Pages sometimes answers the first partial download of a big file with the whole file, which the
+// map library refuses. One refusal used to stop the whole page, so try again a few times before giving up.
+const getBytesOnce = pmtiles.FetchSource.prototype.getBytes;
+pmtiles.FetchSource.prototype.getBytes = async function(offset, length, signal, etag){
+  for (let n = 0; ; n++) {
+    try { return await getBytesOnce.call(this, offset, length, signal, etag); }
+    catch (e) {
+      const again = /Byte Serving|Failed to fetch|NetworkError|Load failed|Bad response code: 5/.test(e.message);
+      if (!again || n >= 5 || (signal && signal.aborted)) throw e;
+      await new Promise(r => setTimeout(r, 500 * 2 ** n));   // 0.5, 1, 2, 4, 8 seconds
+    }
+  }
+};
 const protocol = new pmtiles.Protocol();
 maplibregl.addProtocol("pmtiles", protocol.tile);
 
