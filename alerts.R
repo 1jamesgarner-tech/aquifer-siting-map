@@ -120,7 +120,7 @@ match_listings <- function(listings, targets) {
   hit <- suppressWarnings(sf::st_intersects(pts, targets)); keep <- lengths(hit)>0
   if (!any(keep)) return(empty)
   idx <- vapply(hit[keep], function(x) x[1], integer(1))
-  pcols <- intersect(c("pid","town","acres","assessed_total","owner","aquifer_class","aquifer_gpm","suit_overlap_acres","flood_ok"), names(targets))
+  pcols <- intersect(c("pid","town","acres","assessed_total","owner","aquifer_class","aquifer_gpm","suit_overlap_acres","flood_ok","pct_100yr","pct_500yr","home_flood","flood_src"), names(targets))
   pa <- sf::st_drop_geometry(targets)[idx, pcols, drop=FALSE]; names(pa) <- paste0("p_", names(pa))
   cbind(listings[keep,,drop=FALSE], pa)
 }
@@ -134,10 +134,36 @@ mark_seen <- function(ids){ prev <- if(file.exists(CFG$seen_csv)) read.csv(CFG$s
 ## ---- formatting -------------------------------------------------------------
 mny <- function(v) if(is.na(v)||v=="") "—" else paste0("$", format(as.numeric(v), big.mark=",", scientific=FALSE))
 g <- function(r,x){ v<-r[[x]]; if(is.null(v)||length(v)==0||is.na(v)) "" else as.character(v) }
-flood_label <- function(fok){ fok <- suppressWarnings(as.numeric(fok))
-  if (is.na(fok)) "" else if (fok>=1000) "Higher ground (1,000-yr + HAND&ge;10 m)" else if (fok>=500) "500-yr (0.2%) floodplain clear" else "100-yr floodplain clear" }
+## Email rule: only listings whose suitable ground AND home are outside both the 100-year and 500-year flood zones.
+## Returns why a listing is held back, or "" if it passes. Held listings stay on listings.html, marked in red.
+flood_hold <- function(r) {
+  n <- function(x) suppressWarnings(as.numeric(g(r,x)))
+  fok <- n("p_flood_ok"); p5 <- n("p_pct_500yr"); home <- g(r,"p_home_flood")
+  if (is.na(fok) || is.na(p5) || home=="unknown") return("the flood zone here is not known")
+  if (home=="100") return("the home is in the 100-year flood zone")
+  if (home=="500") return("the home is in the 500-year flood zone")
+  if (fok < 100) return("the suitable ground is in the 100-year flood zone")
+  if (fok < 500) return("the suitable ground is in the 500-year flood zone")
+  has_house <- any(!is.na(c(n("beds"), n("baths"), n("sqft"))) & c(n("beds"), n("baths"), n("sqft")) > 0)
+  if (p5 > 0 && home=="none" && has_house) return("part of the parcel floods and the home's position is not mapped")
+  if (!home %in% c("clear","none")) return("the home has not been checked against the flood maps")
+  ""
+}
+flood_line <- function(r) {
+  n <- function(x) suppressWarnings(as.numeric(g(r,x)))
+  pc <- function(v) if (v > 0 && v < 1) "less than 1%" else if (v > 99 && v < 100) "more than 99%" else paste0(round(v), "%")
+  why <- flood_hold(r); p1 <- n("p_pct_100yr"); p5 <- n("p_pct_500yr"); home <- g(r,"p_home_flood"); src <- g(r,"p_flood_src")
+  top <- if (why != "") sprintf('<div style="color:#b00020;font-weight:700">&#9888; Not emailed: %s</div>', why)
+         else sprintf('<div style="color:#1d4ed8">Flood: suitable ground is outside both the 100-year and 500-year zones%s</div>',
+                      if (n("p_flood_ok") >= 1000) ", on higher ground (at least 10 m above the nearest stream)" else "")
+  part <- if (is.na(p5)) "" else if (p5 <= 0) "No part of the parcel is in either flood zone."
+          else { x <- sprintf("%s of the parcel is in a flood zone: %s in the 100-year zone, %s more in the 500-year zone.", pc(p5), pc(p1), pc(if (p5 >= 1 && p1 >= 1) round(p5) - round(p1) else max(p5 - p1, 0)))
+                 paste0(toupper(substr(x, 1, 1)), substring(x, 2)) }
+  hm <- if (is.na(p5) || p5 <= 0) "" else if (home=="clear") " The home is outside both zones." else if (home=="none") " No home is mapped on this parcel." else ""
+  paste0(top, if (part != "") sprintf('<div style="color:%s">%s%s</div>', if (p5 > 0) "#8a5a00" else "#555", part, hm) else "",
+         if (src != "") sprintf('<div style="color:#777;font-size:12px">Flood map used: %s</div>', src) else "")
+}
 card <- function(r) {
-  flood <- flood_label(g(r,"p_flood_ok"))
   hoav  <- suppressWarnings(as.numeric(g(r,"hoa")))
   hoa   <- if (!is.na(hoav) && hoav>0)
              sprintf('<div style="color:#b00020;font-weight:700">&#9888; HOA fee reported: $%s/mo</div>', format(hoav, big.mark=","))
@@ -159,7 +185,7 @@ card <- function(r) {
   hoa,
   g(r,"p_pid"), g(r,"p_town"), g(r,"p_acres"), mny(g(r,"p_assessed_total")), g(r,"p_suit_overlap_acres"),
   g(r,"p_aquifer_class"), ifelse(g(r,"p_aquifer_gpm")!="", paste0(" (~",g(r,"p_aquifer_gpm")," gpm)"),""), g(r,"p_owner"),
-  ifelse(flood!="", sprintf('<div style="color:#1d4ed8">Flood clearance: %s</div>', flood),""),
+  flood_line(r),
   ifelse(g(r,"agent")!="", sprintf('<div style="color:#555">Agent: %s %s</div>',g(r,"agent"),g(r,"agent_ph")),""),
   sprintf('<a href="%s" style="display:inline-block;margin-top:6px;font-weight:600">View listing &rarr;</a>', g(r,"url")))
 }
@@ -195,7 +221,7 @@ write_listings_page <- function(m){
   html <- sprintf('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
    <title>Available parcels for sale</title></head><body style="font-family:Segoe UI,Arial;max-width:620px;margin:18px auto;padding:0 12px">
    <h1 style="font-size:20px">Aquifer-shortlist properties for sale</h1>
-   <p style="color:#666">%d active listing(s) on land that passed the aquifer/flood/terrain filters. Updated %s.
+   <p style="color:#666">%d active listing(s) on land that passed the aquifer and terrain filters. Listings held back from the emails because of flood risk are marked in red. Updated %s.
    <a href="index.html">&larr; back to map</a></p>%s
    <p style="color:#999;font-size:12px;margin-top:24px">Listings via RentCast. Assessed/aquifer data from your siting index. Verify everything at the source.</p>
    </body></html>', nrow(m), format(Sys.Date()), body)
@@ -255,11 +281,17 @@ run <- function(){
     say("DONE (mode=test: first recipient only)"); return(invisible())
   }
   tg <- load_targets(); say("targets: %d parcels", nrow(tg))
+  miss <- setdiff(c("flood_ok","pct_100yr","pct_500yr","home_flood","flood_src"), names(tg))
+  if (length(miss)) fail("the parcel list has no %s column, so flood risk cannot be checked. Nothing was sent.", paste(miss, collapse=", "))
   reg <- poll_regions(tg); say("polling %d regions (radius %s mi)", nrow(reg), paste(reg$radius,collapse="/"))
   L <- collect_rentcast(reg); say("listings pulled: %d", if(is.null(L)) 0 else nrow(L))
   m <- match_listings(L, tg); say("on shortlist parcels: %d", nrow(m))
   write_listings_page(m)                       # always refresh the browsable page
   update_market_state(m, tg)                   # refresh for_sale.geojson (map overlay)
+  ## everything below is email: drop listings that fail the flood rule (they are not marked as seen)
+  why <- vapply(seq_len(nrow(m)), function(i) flood_hold(m[i,]), character(1))
+  if (any(why != "")) { say("  held back for flood risk: %d of %d", sum(why != ""), length(why)); for (w in sort(unique(why[why != ""]))) say("    %d: %s", sum(why == w), w) }
+  m <- m[why == "", , drop=FALSE]
   if (MODE=="digest") {                        # one-off: email current listings, don't touch seen
     n <- min(as.integer(genv("DIGEST_N","40")), nrow(m))
     top <- m[order(-suppressWarnings(as.numeric(m$p_suit_overlap_acres))), , drop=FALSE][seq_len(n), ]
