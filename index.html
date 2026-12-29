@@ -73,7 +73,7 @@
     <div class="ttl" id="haztog">&#9656; Climate &amp; hazard filters</div>
     <div id="hazbody" style="display:none">
       <div style="font-size:10px;color:#555;margin:0 0 6px;line-height:1.45">
-        Each menu takes <b>all ~67,000 candidate properties shown on this map</b>, ranks them by one specific dataset, then hides the worse-scoring ones:<br>
+        Each menu takes <b>all ~319,000 candidate properties shown on this map</b>, ranks them by one specific dataset, then hides the worse-scoring ones:<br>
         &bull; <b>Any</b> — show every property<br>
         &bull; <b>Moderate</b> — keep the better-scoring <b>2 out of every 3</b> properties<br>
         &bull; <b>Low</b> (also labeled Cleanest / Coolest / Least) — keep only the best-scoring <b>1 out of every 3</b><br>
@@ -98,7 +98,7 @@
       <div class="hdesc"><b>Data:</b> federal climate-model projections for ~2050 &mdash; how much hotter summers are expected to get. <b>Coolest</b> = only the third of the map's properties projected to stay most comfortable.</div>
       <div class="hrow"><span>Extreme rain</span><select class="haz" data-f="precip1in_2050" title="Projected mid-century heavy-rain days (>=1 inch/day), high-emissions scenario."><option value="">Any (all)</option><option value="mod">Less (best 2/3)</option><option value="low">Least (best 1/3)</option></select></div>
       <div class="hdesc"><b>Data:</b> federal climate-model projections for ~2050 &mdash; how many heavy 1-inch-plus downpours (flash-flood rain) are expected per year. <b>Least</b> = only the third of the map's properties projected to get the fewest.</div>
-      <div style="font-size:10px;color:#888;margin-top:3px">Rankings compare the candidate properties to <i>each other</i> (not to the whole country). Western MA is climatically similar throughout, so the air-quality &amp; climate menus split the properties less sharply than the hazard ones.</div>
+      <div style="font-size:10px;color:#888;margin-top:3px">Rankings compare the candidate properties to <i>each other</i> (not to the whole country). </div>
     </div>
   </div>
 </div>
@@ -149,6 +149,11 @@ const map = new maplibregl.Map({
       suit500: { type:"geojson", data:"suitable_500.geojson" },
       suit1000:{ type:"geojson", data:"suitable_1000.geojson" },
       contam:  { type:"geojson", data:"contamination.geojson" },
+      parcelsMA: { type:"vector", url:"pmtiles://parcels_MA.pmtiles" },
+      parcelsNH: { type:"vector", url:"pmtiles://parcels_NH.pmtiles" },
+      parcelsVT: { type:"vector", url:"pmtiles://parcels_VT.pmtiles" },
+      groundnew: { type:"vector", url:"pmtiles://ground_new.pmtiles" },
+      contamnew: { type:"geojson", data:"contamination_new.geojson" },
       forsale: { type:"geojson", data:"for_sale.geojson" }
     },
     layers: [
@@ -159,9 +164,27 @@ const map = new maplibregl.Map({
         paint:{ "fill-color":"#2c6e49", "fill-opacity":0.55 } },
       { id:"suit-1000-fill", type:"fill", source:"suit1000", layout:{visibility:"none"},
         paint:{ "fill-color":"#2c6e49", "fill-opacity":0.55 } },
+      { id:"suit-100-new", type:"fill", source:"groundnew", "source-layer":"suit100", layout:{visibility:"none"},
+        paint:{ "fill-color":"#2c6e49", "fill-opacity":0.55, "fill-antialias":false } },
+      { id:"suit-500-new", type:"fill", source:"groundnew", "source-layer":"suit500", layout:{visibility:"visible"},
+        paint:{ "fill-color":"#2c6e49", "fill-opacity":0.55, "fill-antialias":false } },
+      { id:"suit-1000-new", type:"fill", source:"groundnew", "source-layer":"suit1000", layout:{visibility:"none"},
+        paint:{ "fill-color":"#2c6e49", "fill-opacity":0.55, "fill-antialias":false } },
       { id:"parcels-fill", type:"fill", source:"parcels", "source-layer":"parcels",
         paint:{ "fill-color":"#d9c98a", "fill-opacity":0.55, "fill-outline-color":"#7a6f4a" } },
       { id:"parcels-line", type:"line", source:"parcels", "source-layer":"parcels",
+        paint:{ "line-color":"#7a6f4a", "line-width":0.6 } },
+      { id:"parcels-fill-MA", type:"fill", source:"parcelsMA", "source-layer":"parcels",
+        paint:{ "fill-color":"#d9c98a", "fill-opacity":0.55, "fill-outline-color":"#7a6f4a" } },
+      { id:"parcels-line-MA", type:"line", source:"parcelsMA", "source-layer":"parcels",
+        paint:{ "line-color":"#7a6f4a", "line-width":0.6 } },
+      { id:"parcels-fill-NH", type:"fill", source:"parcelsNH", "source-layer":"parcels",
+        paint:{ "fill-color":"#d9c98a", "fill-opacity":0.55, "fill-outline-color":"#7a6f4a" } },
+      { id:"parcels-line-NH", type:"line", source:"parcelsNH", "source-layer":"parcels",
+        paint:{ "line-color":"#7a6f4a", "line-width":0.6 } },
+      { id:"parcels-fill-VT", type:"fill", source:"parcelsVT", "source-layer":"parcels",
+        paint:{ "fill-color":"#d9c98a", "fill-opacity":0.55, "fill-outline-color":"#7a6f4a" } },
+      { id:"parcels-line-VT", type:"line", source:"parcelsVT", "source-layer":"parcels",
         paint:{ "line-color":"#7a6f4a", "line-width":0.6 } },
       { id:"forsale-dim", type:"fill", source:"forsale", layout:{ visibility:"none" },
         paint:{ "fill-color":"#9aa0a6", "fill-opacity":0.28 } },
@@ -177,6 +200,9 @@ const map = new maplibregl.Map({
         layout:{ visibility:"none", "line-cap":"round", "line-join":"round" },
         paint:{ "line-color":"#ffd000", "line-width":4, "line-opacity":0.7, "line-blur":2 } },
       { id:"contam-pt", type:"circle", source:"contam",
+        paint:{ "circle-radius":4, "circle-color":"#d83014", "circle-opacity":0.85,
+                "circle-stroke-color":"#7a1608", "circle-stroke-width":0.8 } },
+      { id:"contam-pt-new", type:"circle", source:"contamnew",
         paint:{ "circle-radius":4, "circle-color":"#d83014", "circle-opacity":0.85,
                 "circle-stroke-color":"#7a1608", "circle-stroke-width":0.8 } }
     ]
@@ -198,7 +224,10 @@ function parcelPopup(p){
   const aqf = txt(p.aquifer_class);
   const ovsel = p["suit_ov_"+floodLevel];
   const fok = +p.flood_ok;
-  const clr = fok>=1000 ? "highest ground (1,000-yr + HAND&ge;10 m)"
+  const st100 = /^Vermont state/.test(p.flood_src||"");   // that map has no 500-yr zone
+  const clr = +p.flood_unmapped ? "UNKNOWN (no flood map found)"
+            : st100 ? (fok>=1000 ? "outside 100-yr zone, HAND&ge;10 m (500-yr not mapped)" : "outside 100-yr zone (500-yr not mapped)")
+            : fok>=1000 ? "highest ground (1,000-yr + HAND&ge;10 m)"
             : fok>=500  ? "500-yr (0.2%) floodplain clear"
             :             "100-yr floodplain clear";
   return `<div class="pc-addr">${txt(p.address)||"(no address)"}</div>
@@ -206,6 +235,8 @@ function parcelPopup(p){
     ${row("Acreage", num(p.acres," ac"))}
     ${row("On suitable ground ("+floodLevel+"-yr)", num(ovsel," ac"))}
     ${row("Flood clearance", clr)}
+    ${row("In 100-yr flood zone", p.pct_100yr==null?null:(Math.round(p.pct_100yr)+"% of parcel"))}
+    ${row("Flood map used", txt(p.flood_src))}
     ${row("Air quality PM2.5", num(p.pm25," µg/m³"))}
     ${row("Ozone", num(p.ozone," ppb"))}
     ${row("Heat-wave risk", p.nri_heat==null?null:(p.nri_heat+" %ile"))}
@@ -221,10 +252,11 @@ function parcelPopup(p){
     ${row("Year built", yr(p.year_built))}
     ${aqf ? `<div class="pc-aqf">${aqf}${p.aquifer_gpm?(" · ~"+p.aquifer_gpm+" gpm"):""}</div>`:""}`;
 }
-map.on("click","parcels-fill", e=>{
+const P_FILL = ["parcels-fill", "parcels-fill-MA", "parcels-fill-NH", "parcels-fill-VT"], P_LINE = ["parcels-line", "parcels-line-MA", "parcels-line-NH", "parcels-line-VT"], C_PT = ["contam-pt","contam-pt-new"];
+P_FILL.forEach(id => map.on("click",id, e=>{
   const p = e.features[0].properties;
   new maplibregl.Popup({maxWidth:"300px"}).setLngLat(e.lngLat).setHTML(parcelPopup(p)).addTo(map);
-});
+}));
 map.on("click","forsale-fill", e=>{
   const p = e.features[0].properties;
   const lab = {new:"🟢 Newly available", lingering:"🟡 On market &gt; 2 weeks", gone:"⚫ Just sold / off-market"}[p.status] || p.status;
@@ -237,13 +269,13 @@ map.on("click","forsale-fill", e=>{
      ${row("HOA", (p.hoa&&+p.hoa>0) ? ("⚠ $"+Number(p.hoa).toLocaleString()+"/mo") : "None reported")}
      <a href="${z}" style="display:inline-block;margin-top:6px;font-weight:600">View listing &rarr;</a>`).addTo(map);
 });
-map.on("click","contam-pt", e=>{
+C_PT.forEach(id => map.on("click",id, e=>{
   const p = e.features[0].properties;
   new maplibregl.Popup().setLngLat(e.lngLat)
     .setHTML(`<div class="pc-addr" style="color:#a01c0c">${txt(p.contam_name)||"Contamination site"}</div>
               <div class="pc-town">${txt(p.contam_type)||""}</div>`).addTo(map);
-});
-for (const l of ["parcels-fill","contam-pt","forsale-fill"])
+}));
+for (const l of [...P_FILL,...C_PT,"forsale-fill"])
   map.on("mouseenter",l,()=>map.getCanvas().style.cursor="pointer"),
   map.on("mouseleave",l,()=>map.getCanvas().style.cursor="");
 
@@ -261,9 +293,9 @@ const fmtK = v => v>=1000000 ? "$"+(v/1000000).toFixed(2).replace(/\.?0+$/,"")+"
 
 // ---- flood level + climate/hazard presets -----------------------------------
 let floodLevel = 500, suitOn = true;
-const FLOOD_N = {100:66667, 500:66490, 1000:33750};
+const FLOOD_N = {100:320184, 500:319187, 1000:206858};
 // Low/Moderate preset thresholds = regional terciles (33rd / 66th pct) per metric
-const THRESH = {"nri_heat":[28.9,41.8],"nri_wildfire":[39.9,57.2],"nri_drought":[0,78.9],"nri_risk":[27.1,49.7],"pm25":[7.28,7.57],"ozone":[55.98,58.07],"heat_2050":[948,1036],"precip1in_2050":[7.6,7.6]};
+const THRESH = {"nri_heat":[21.4,35.7],"nri_wildfire":[51.4,64.0],"nri_drought":[0.0,72.6],"nri_risk":[24.3,45.4],"pm25":[5.79,6.43],"ozone":[53.33,57.69],"heat_2050":[891.0,1036.0],"precip1in_2050":[6.7,7.7]};
 function activePresets(){         // [{f,t}] for each "Low"/"Moderate" dropdown not on "Any"
   const a = [];
   document.querySelectorAll(".haz").forEach(s => { const lvl = s.value, f = s.dataset.f;
@@ -283,9 +315,9 @@ function passCriteria(pr){        // JS mirror of criteriaClauses, for the live 
 function applyFlood(){            // shortlist-parcel filter + suitable layer, then refresh for-sale
   const cl = criteriaClauses();
   const f = cl.length>1 ? ["all", ...cl] : cl[0];
-  ["parcels-fill","parcels-line"].forEach(L => map.getLayer(L) && map.setFilter(L, f));
-  [100,500,1000].forEach(l => { const id = "suit-"+l+"-fill";
-    map.getLayer(id) && map.setLayoutProperty(id, "visibility", (suitOn && l===floodLevel) ? "visible":"none"); });
+  [...P_FILL,...P_LINE].forEach(L => map.getLayer(L) && map.setFilter(L, f));
+  [100,500,1000].forEach(l => ["suit-"+l+"-fill","suit-"+l+"-new"].forEach(id =>
+    map.getLayer(id) && map.setLayoutProperty(id, "visibility", (suitOn && l===floodLevel) ? "visible":"none")));
   const c = document.getElementById("floodcount");
   if (c) c.textContent = FLOOD_N[floodLevel].toLocaleString()+" shortlist parcels at this flood level";
   if (typeof refreshForsale === "function") refreshForsale();   // for-sale overlay obeys the same criteria
@@ -353,8 +385,8 @@ function refreshForsale(){
 }
 
 map.on("load", ()=>{
-  toggle("t-parcels",["parcels-fill","parcels-line"]);
-  toggle("t-contam",["contam-pt"]);
+  toggle("t-parcels",[...P_FILL,...P_LINE]);
+  toggle("t-contam",C_PT);
   document.getElementById("t-suit").addEventListener("change", e=>{ suitOn = e.target.checked; applyFlood(); });
   document.querySelectorAll('input[name=flood]').forEach(r => r.addEventListener("change", e=>{ floodLevel = +e.target.value; applyFlood(); }));
   // climate/hazard presets (AND-combined with flood; applied to parcels AND for-sale)
