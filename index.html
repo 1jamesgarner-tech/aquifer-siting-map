@@ -73,7 +73,7 @@
     <div class="ttl" id="haztog">&#9656; Climate &amp; hazard filters</div>
     <div id="hazbody" style="display:none">
       <div style="font-size:10px;color:#555;margin:0 0 6px;line-height:1.45">
-        Each menu takes <b>all ~319,000 candidate properties shown on this map</b>, ranks them by one specific dataset, then hides the worse-scoring ones:<br>
+        Each menu takes <b>all ~412,000 candidate properties shown on this map</b>, ranks them by one specific dataset, then hides the worse-scoring ones:<br>
         &bull; <b>Any</b> — show every property<br>
         &bull; <b>Moderate</b> — keep the better-scoring <b>2 out of every 3</b> properties<br>
         &bull; <b>Low</b> (also labeled Cleanest / Coolest / Least) — keep only the best-scoring <b>1 out of every 3</b><br>
@@ -152,6 +152,7 @@ const map = new maplibregl.Map({
       parcelsMA: { type:"vector", url:"pmtiles://parcels_MA.pmtiles" },
       parcelsNH: { type:"vector", url:"pmtiles://parcels_NH.pmtiles" },
       parcelsVT: { type:"vector", url:"pmtiles://parcels_VT.pmtiles" },
+      parcelsCAPE: { type:"vector", url:"pmtiles://parcels_CAPE.pmtiles" },
       groundnew: { type:"vector", url:"pmtiles://ground_new.pmtiles" },
       contamnew: { type:"geojson", data:"contamination_new.geojson" },
       forsale: { type:"geojson", data:"for_sale.geojson" }
@@ -185,6 +186,10 @@ const map = new maplibregl.Map({
       { id:"parcels-fill-VT", type:"fill", source:"parcelsVT", "source-layer":"parcels",
         paint:{ "fill-color":"#d9c98a", "fill-opacity":0.55, "fill-outline-color":"#7a6f4a" } },
       { id:"parcels-line-VT", type:"line", source:"parcelsVT", "source-layer":"parcels",
+        paint:{ "line-color":"#7a6f4a", "line-width":0.6 } },
+      { id:"parcels-fill-CAPE", type:"fill", source:"parcelsCAPE", "source-layer":"parcels",
+        paint:{ "fill-color":"#d9c98a", "fill-opacity":0.55, "fill-outline-color":"#7a6f4a" } },
+      { id:"parcels-line-CAPE", type:"line", source:"parcelsCAPE", "source-layer":"parcels",
         paint:{ "line-color":"#7a6f4a", "line-width":0.6 } },
       { id:"forsale-dim", type:"fill", source:"forsale", layout:{ visibility:"none" },
         paint:{ "fill-color":"#9aa0a6", "fill-opacity":0.28 } },
@@ -252,7 +257,7 @@ function parcelPopup(p){
     ${row("Year built", yr(p.year_built))}
     ${aqf ? `<div class="pc-aqf">${aqf}${p.aquifer_gpm?(" · ~"+p.aquifer_gpm+" gpm"):""}</div>`:""}`;
 }
-const P_FILL = ["parcels-fill", "parcels-fill-MA", "parcels-fill-NH", "parcels-fill-VT"], P_LINE = ["parcels-line", "parcels-line-MA", "parcels-line-NH", "parcels-line-VT"], C_PT = ["contam-pt","contam-pt-new"];
+const P_FILL = ["parcels-fill", "parcels-fill-MA", "parcels-fill-NH", "parcels-fill-VT", "parcels-fill-CAPE"], P_LINE = ["parcels-line", "parcels-line-MA", "parcels-line-NH", "parcels-line-VT", "parcels-line-CAPE"], C_PT = ["contam-pt","contam-pt-new"];
 P_FILL.forEach(id => map.on("click",id, e=>{
   const p = e.features[0].properties;
   new maplibregl.Popup({maxWidth:"300px"}).setLngLat(e.lngLat).setHTML(parcelPopup(p)).addTo(map);
@@ -293,9 +298,9 @@ const fmtK = v => v>=1000000 ? "$"+(v/1000000).toFixed(2).replace(/\.?0+$/,"")+"
 
 // ---- flood level + climate/hazard presets -----------------------------------
 let floodLevel = 500, suitOn = true;
-const FLOOD_N = {100:320184, 500:319187, 1000:206858};
+const FLOOD_N = {100:413153, 500:412148, 1000:262522};
 // Low/Moderate preset thresholds = regional terciles (33rd / 66th pct) per metric
-const THRESH = {"nri_heat":[21.4,35.7],"nri_wildfire":[51.4,64.0],"nri_drought":[0.0,72.6],"nri_risk":[24.3,45.4],"pm25":[5.79,6.43],"ozone":[53.33,57.69],"heat_2050":[891.0,1036.0],"precip1in_2050":[6.7,7.7]};
+const THRESH = {"nri_heat":[11.0,31.6],"nri_wildfire":[55.0,66.2],"nri_drought":[0.0,75.4],"nri_risk":[28.3,50.9],"pm25":[5.49,6.2],"ozone":[54.24,58.91],"heat_2050":[895.0,964.0],"precip1in_2050":[7.1,7.8]};
 function activePresets(){         // [{f,t}] for each "Low"/"Moderate" dropdown not on "Any"
   const a = [];
   document.querySelectorAll(".haz").forEach(s => { const lvl = s.value, f = s.dataset.f;
